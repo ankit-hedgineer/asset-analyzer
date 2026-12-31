@@ -8,6 +8,7 @@ Without provider credentials the app runs in **demo mode** with sample data for 
 
 ```bash
 npm install
+npm run typecheck
 npm test
 npm run build
 npm start
@@ -22,6 +23,8 @@ npm run dev
 ```
 
 Then open http://localhost:5173. Vite proxies `/api` to the server on port 8787. For a Kite login, open the built app at http://localhost:8787 so the redirect matches the Kite app.
+
+`npm run typecheck` runs `tsc` with no emit for the server, tests, and React client. `npm test` runs the TypeScript tests. `npm start` runs the TypeScript server with `tsx`.
 
 The server stores data in `data/wealth.db` (SQLite). That folder is gitignored.
 
