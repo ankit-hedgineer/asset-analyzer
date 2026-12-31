@@ -4,6 +4,7 @@ import { roundMoney, tenureInRange } from "./tenure.js";
 import { aaConfig, latestConsent } from "./aa.js";
 import { activeAccessToken, kiteConfig, storedSession } from "./kite.js";
 import { appBaseUrl } from "./env.js";
+import { overviewTotal, overviewTotalsExcludingDemo } from "./overview-totals.js";
 import { asNumber, asString, type SqlRow } from "./sqlite.js";
 import type {
   BankAccount,
@@ -103,9 +104,13 @@ export function overview(): OverviewResponse {
   const npsTotal = roundMoney((nps ? asNumber(nps.tier1_value) : 0) + (nps ? asNumber(nps.tier2_value) : 0));
   const mfTotal = roundMoney(funds.reduce((sum, row) => sum + row.value, 0));
   const stockTotal = roundMoney(stocks.reduce((sum, row) => sum + row.value, 0));
-  const total = roundMoney(bankTotal + pfTotal + npsTotal + mfTotal + stockTotal);
 
   const modes = sources();
+  const totals = overviewTotalsExcludingDemo(
+    { banks: bankTotal, pf: pfTotal, nps: npsTotal, mutualFunds: mfTotal, stocks: stockTotal },
+    modes,
+  );
+  const total = roundMoney(overviewTotal(totals));
   const liveCount = modes.filter((source) => source.mode === "live" || source.mode === "import" || source.mode === "partial").length;
   const demoCount = modes.filter((source) => source.mode === "demo").length;
 
@@ -115,8 +120,8 @@ export function overview(): OverviewResponse {
     demo: liveCount === 0,
     mixed: liveCount > 0 && demoCount > 0,
     total,
-    totals: { banks: bankTotal, pf: pfTotal, nps: npsTotal, mutualFunds: mfTotal, stocks: stockTotal },
-    allocation: allocationSlices({ mutualFunds: mfTotal, pf: pfTotal, nps: npsTotal, stocks: stockTotal, banks: bankTotal }, total),
+    totals,
+    allocation: allocationSlices(totals, total),
     sources: modes,
     connections: connections(),
   };
