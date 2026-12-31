@@ -127,7 +127,10 @@ db.exec(`
     status TEXT NOT NULL,
     consent_url TEXT,
     fi_types TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'setu',
+    account_id TEXT,
+    consent_id TEXT
   );
 
   CREATE TABLE IF NOT EXISTS source_status (
@@ -137,6 +140,11 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 `);
+
+const consentColumns = db.prepare("PRAGMA table_info(aa_consent)").all().map((col) => col.name);
+if (!consentColumns.includes("provider")) db.exec("ALTER TABLE aa_consent ADD COLUMN provider TEXT NOT NULL DEFAULT 'setu'");
+if (!consentColumns.includes("account_id")) db.exec("ALTER TABLE aa_consent ADD COLUMN account_id TEXT");
+if (!consentColumns.includes("consent_id")) db.exec("ALTER TABLE aa_consent ADD COLUMN consent_id TEXT");
 
 export function getMeta(key, fallback = null) {
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);

@@ -14,7 +14,7 @@ seedIfEmpty();
 
 const app = express();
 const port = Number(process.env.PORT) || 8787;
-const baseUrl = (process.env.APP_BASE_URL || `http://127.0.0.1:${port}`).replace(/\/$/, "");
+const baseUrl = (process.env.APP_BASE_URL || `http://localhost:${port}`).replace(/\/$/, "");
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
@@ -111,8 +111,9 @@ app.post("/api/kite/disconnect", (_req, res) => {
 
 app.post("/api/aa/consent", async (req, res) => {
   try {
-    if (!aaConfig().configured) {
-      res.status(409).json({ error: "Set SETU_CLIENT_ID, SETU_CLIENT_SECRET, and SETU_PRODUCT_INSTANCE_ID before starting Account Aggregator consent." });
+    const aa = aaConfig();
+    if (!aa.configured) {
+      res.status(409).json({ error: `Set ${aa.missing.join(", ")} before starting Account Aggregator consent.` });
       return;
     }
     const result = await createConsent({

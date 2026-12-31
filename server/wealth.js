@@ -30,6 +30,11 @@ export function sources() {
   return db.prepare("SELECT source, mode, detail, updated_at FROM source_status ORDER BY source").all();
 }
 
+function appBaseUrl() {
+  const port = Number(process.env.PORT) || 8787;
+  return (process.env.APP_BASE_URL || `http://localhost:${port}`).replace(/\/$/, "");
+}
+
 export function connections() {
   const kite = kiteConfig();
   const aa = aaConfig();
@@ -42,11 +47,15 @@ export function connections() {
       userName: session?.user_name || null,
       userId: session?.user_id || null,
       redirectPath: "/api/kite/callback",
+      redirectUrl: `${appBaseUrl()}/api/kite/callback`,
     },
     accountAggregator: {
       credentialsConfigured: aa.configured,
       missing: aa.missing,
-      provider: "Setu",
+      provider: aa.providerLabel,
+      providerId: aa.provider,
+      sandbox: aa.sandbox,
+      providers: aa.providers,
       baseUrl: aa.base || null,
       authMode: aa.authMode,
       latestConsent: latestConsent(),

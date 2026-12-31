@@ -1,6 +1,7 @@
 /**
- * Parse Setu Account Aggregator FI JSON (ReBIT shapes) into tracker rows.
+ * Parse Account Aggregator FI JSON (ReBIT shapes) into tracker rows.
  * Setu nests the financial information at fips[].accounts[].data.account.
+ * OneMoney and Finvu payloads are wrapped into that same envelope before parsing.
  */
 
 function asArray(value) {

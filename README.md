@@ -13,7 +13,7 @@ npm run build
 npm start
 ```
 
-Open http://127.0.0.1:8787
+Open http://localhost:8787
 
 For local UI work, run the API and Vite together:
 
@@ -21,7 +21,7 @@ For local UI work, run the API and Vite together:
 npm run dev
 ```
 
-Then open http://127.0.0.1:5173. Vite proxies `/api` to the server on port 8787.
+Then open http://localhost:5173. Vite proxies `/api` to the server on port 8787. For a Kite login, open the built app at http://localhost:8787 so the redirect matches the Kite app.
 
 The server stores data in `data/wealth.db` (SQLite). That folder is gitignored.
 
@@ -41,13 +41,13 @@ The app does not scrape bank sites, the EPFO website, or NPS portals. It does no
 ## Add Zerodha Kite credentials
 
 1. Create a Kite Connect app at https://developers.kite.trade/.
-2. Set the redirect URL to `http://127.0.0.1:8787/api/kite/callback` (or your deployed origin plus `/api/kite/callback`).
+2. Set the redirect URL to `http://localhost:8787/api/kite/callback` (or your deployed origin plus `/api/kite/callback`).
 3. Set these environment variables on the machine that runs the server. The process reads them at startup, including from a local `.env` file, which is gitignored. Do not commit them.
 
 - `KITE_API_KEY`
 - `KITE_API_SECRET`
 - `KITE_ACCESS_TOKEN` (optional; expires at 6:00 AM IST the next day)
-- `APP_BASE_URL` (optional; defaults to `http://127.0.0.1:8787`. The Kite redirect URL must be this origin plus `/api/kite/callback`.)
+- `APP_BASE_URL` (optional; defaults to `http://localhost:8787`. The Kite redirect URL must be this origin plus `/api/kite/callback`.)
 
 4. Restart the server, open Connections, and choose Connect Zerodha. The secret stays on the server. The browser only receives the public login URL.
 
@@ -55,11 +55,31 @@ Kite login flow: the browser opens `https://kite.zerodha.com/connect/login`, Zer
 
 ## Add Account Aggregator credentials
 
-Bank balances and NPS need an FIU account. This app talks to Setu’s Account Aggregator APIs.
+Bank balances, NPS, and mutual-fund transactions need a consent on the RBI Account Aggregator network. Production access is limited to a regulated Financial Information User onboarded with Sahamati. A personal app cannot get that production onboarding. The closest legitimate paths are public sandboxes. Sandbox data is test data. Demo mode stays labeled until a fetch replaces a source.
 
-1. Register on Setu Bridge and create an Account Aggregator Data product.
-2. Copy the client id, client secret, and product instance id.
-3. Set these environment variables. The server reads them directly. Do not commit them.
+Set `AA_PROVIDER` to `onemoney`, `setu`, or `finvu`. If it is blank, the server uses the first configured provider in that order. The default path, when nothing is configured, is OneMoney, because its developer portal has a public signup.
+
+### OneMoney sandbox (public developer signup)
+
+1. Open https://developer.onemoney.in and sign up with a Google account. No credit card is listed on that page.
+2. Choose the Moneyone / FinPro sandbox if the portal asks.
+3. In Settings, generate App API keys and download the CSV. It contains Organization ID, Client ID, Client Secret, and Apps.
+4. Create or copy a consent template whose FI types include deposit, NPS, and mutual funds. Put that template’s product id in `ONEMONEY_PRODUCT_ID`.
+5. In Manage Test Data, use Preset Mode (mobile `1999999999`) or Personal Mode with your own mobile.
+6. Set these environment variables. Do not commit them.
+
+- `ONEMONEY_CLIENT_ID`
+- `ONEMONEY_CLIENT_SECRET`
+- `ONEMONEY_ORGANISATION_ID`
+- `ONEMONEY_APP_IDENTIFIER`
+- `ONEMONEY_PRODUCT_ID`
+- `ONEMONEY_BASE_URL` (optional; must be `https://sandbox.moneyone.in/finpro_sandbox`)
+
+7. On Connections, enter the sandbox mobile and request consent. Approve it at https://aa.sandbox.onemoney.in/. The public sandbox OTP documented by OneMoney is `021069`. Then use Fetch consented data. Production OneMoney access is a separate FIU onboarding and is not enabled in this app.
+
+### Setu (still supported)
+
+Setu remains a valid Account Aggregator technology provider. Bridge FIU setup asks for a company PAN and GSTIN, so a personal signup can fail. If you already have Setu credentials:
 
 - `SETU_CLIENT_ID`
 - `SETU_CLIENT_SECRET`
@@ -67,9 +87,19 @@ Bank balances and NPS need an FIU account. This app talks to Setu’s Account Ag
 - `SETU_BASE_URL` (optional; `https://fiu-sandbox.setu.co` or `https://fiu.setu.co`)
 - `SETU_AUTH_MODE` (optional; `headers` or `oauth`)
 
-Production uses `https://fiu.setu.co` and usually `SETU_AUTH_MODE=oauth`. Production access also needs FIU onboarding through Sahamati. Sandbox can be tested with Setu’s mock FIP. Register the return URL as this app’s origin plus `/connections?aa=return`.
+Set `AA_PROVIDER=setu`. Production uses `https://fiu.setu.co` and usually `SETU_AUTH_MODE=oauth`, and still needs Sahamati FIU onboarding. Register the return URL as this app’s origin plus `/connections?aa=return`.
 
-4. On Connections, enter the member’s mobile number or AA handle and request consent for deposits, NPS, and mutual funds. The member approves on the Account Aggregator screen and returns to this app. The server then opens a data session and stores the returned balances and mutual-fund transactions. If the return does not finish the fetch, use Fetch consented data.
+### Finvu sandbox (token by email)
+
+Finvu publishes an FIU sandbox, but the bearer token is issued by support rather than a self-serve form. Email `support@cookiejar.co.in` and ask for a Finvu FIU sandbox token. Do not use the expired sample tokens printed in the public docs.
+
+- `FINVU_BEARER_TOKEN`
+- `FINVU_BASE_URL` (optional; must be `https://finsense.finvu.in/ConnectHub/FIU/API/V1`)
+- `FINVU_TEMPLATE` (optional; default `ONETIME_DEV_TEMPLATE`)
+
+Set `AA_PROVIDER=finvu`. Enter a sandbox handle such as `customer1@finvu`. Approve the consent in the Finvu AA app or web screen, then fetch.
+
+On Connections, request consent for deposits, NPS, and mutual funds. The account holder approves on the Account Aggregator screen. The server then fetches the returned balances and mutual-fund transactions. If the return does not finish the fetch, use Fetch consented data.
 
 ## Sell window
 

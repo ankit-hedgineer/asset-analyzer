@@ -514,8 +514,9 @@ function ConnectionsPage({ onChanged }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vua }),
       });
-      if (consent.url) window.location.href = consent.url;
-      else setMessage(`Consent ${consent.consentId} created with status ${consent.status}.`);
+      if (consent.url && consent.provider === "setu") window.location.href = consent.url;
+      else if (consent.url) setMessage(`Consent ${consent.consentId} created. Approve it at ${consent.url}, then fetch the data.`);
+      else setMessage(`Consent ${consent.consentId} created with status ${consent.status}. Approve it in the Account Aggregator app, then fetch the data.`);
     } catch (err) {
       setMessage(err.message);
     }
@@ -551,7 +552,7 @@ function ConnectionsPage({ onChanged }) {
           <section className="panel">
             <h2>Zerodha Kite Connect</h2>
             <p>{kiteNote}</p>
-            <p className="quiet">Create an app at developers.kite.trade. Set the redirect URL to this app’s <span className="mono">/api/kite/callback</span>. Kite returns mutual-fund orders for the last 7 days; older lots need a statement or Account Aggregator.</p>
+            <p className="quiet">Create an app at developers.kite.trade. Set the redirect URL to <span className="mono">{data.kite.redirectUrl || "http://localhost:8787/api/kite/callback"}</span>. The server reads <span className="mono">KITE_API_KEY</span> and <span className="mono">KITE_API_SECRET</span> from the environment. Kite returns mutual-fund orders for the last 7 days; older lots need a statement or Account Aggregator.</p>
             <div className="actions">
               <button type="button" onClick={startKite} disabled={!data.kite.credentialsConfigured}>Connect Zerodha</button>
               <button type="button" className="ghost" disabled={!data.kite.connected} onClick={() => api("/api/kite/sync", { method: "POST" }).then(() => { setMessage("Holdings refreshed."); state.reload(); onChanged(); }).catch((err) => setMessage(err.message))}>Refresh holdings</button>
@@ -562,17 +563,23 @@ function ConnectionsPage({ onChanged }) {
             <h2>Account Aggregator</h2>
             <p>
               {data.accountAggregator.credentialsConfigured
-                ? "Setu credentials are configured. Start consent for deposits, NPS, and mutual-fund transactions."
-                : `Demo balances for banks and NPS. The server reads ${(data.accountAggregator.missing || ["SETU_CLIENT_ID", "SETU_CLIENT_SECRET", "SETU_PRODUCT_INSTANCE_ID"]).join(", ")} from the environment.`}
+                ? `${data.accountAggregator.provider} is configured. Start consent for deposits, NPS, and mutual-fund transactions.${data.accountAggregator.sandbox ? " This path is a sandbox. It returns test accounts, not your real bank, NPS, or mutual-fund data." : ""}`
+                : `Demo balances for banks and NPS. The active path is ${data.accountAggregator.provider}. The server reads ${(data.accountAggregator.missing || []).join(", ")} from the environment.`}
+            </p>
+            <p className="quiet">
+              Production Account Aggregator access needs a regulated FIU onboarded with Sahamati. A personal app can sign up for the OneMoney developer sandbox at developer.onemoney.in. Setu remains available if Bridge signup works. Finvu’s sandbox token is issued by emailing support@cookiejar.co.in. Choose the path with AA_PROVIDER.
             </p>
             <p className="quiet">EPF is still proposed on the Account Aggregator network, not live. This app will not collect a UAN password or call the EPFO website.</p>
             <form className="range" onSubmit={startAa}>
-              <label>Mobile or AA handle<input value={vua} onChange={(e) => setVua(e.target.value)} /></label>
+              <label>{data.accountAggregator.providerId === "finvu" ? "Finvu handle" : "Mobile or AA handle"}<input value={vua} onChange={(e) => setVua(e.target.value)} /></label>
               <button type="submit" disabled={!data.accountAggregator.credentialsConfigured}>Request consent</button>
             </form>
             {data.accountAggregator.latestConsent && (
               <p className="quiet">
                 Latest consent {data.accountAggregator.latestConsent.id}: {data.accountAggregator.latestConsent.status}.
+                {data.accountAggregator.latestConsent.consent_url ? (
+                  <> Approve it at <a href={data.accountAggregator.latestConsent.consent_url} target="_blank" rel="noreferrer">{data.accountAggregator.latestConsent.consent_url}</a>.</>
+                ) : null}
               </p>
             )}
             <div className="actions">

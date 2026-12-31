@@ -1,163 +1,92 @@
 import { db, setSource } from "./db.js";
 import { parseFiPayload } from "./aa-parse.js";
+import { createSetuConsent, fetchSetuPayload, setuConfig, setuConsentStatus } from "./setu-aa.js";
+import { createOnemoneyConsent, fetchOnemoneyPayload, onemoneyConfig, onemoneyConsentStatus } from "./onemoney-aa.js";
+import { createFinvuConsent, fetchFinvuPayload, finvuConfig, finvuConsentStatus } from "./finvu-aa.js";
 
-const ALLOWED_BASES = new Set(["https://fiu-sandbox.setu.co", "https://fiu.setu.co"]);
-const AUTH_URL = "https://orgservice-prod.setu.co/v1/users/login";
+const PROVIDERS = {
+  onemoney: onemoneyConfig,
+  setu: setuConfig,
+  finvu: finvuConfig,
+};
 
 export function aaConfig() {
-  const clientId = (process.env.SETU_CLIENT_ID || "").trim();
-  const clientSecret = (process.env.SETU_CLIENT_SECRET || "").trim();
-  const productInstanceId = (process.env.SETU_PRODUCT_INSTANCE_ID || "").trim();
-  const base = (process.env.SETU_BASE_URL || "https://fiu-sandbox.setu.co").trim().replace(/\/$/, "");
-  const authMode = (process.env.SETU_AUTH_MODE || "headers").trim().toLowerCase() === "oauth" ? "oauth" : "headers";
-  const missing = [];
-  if (!clientId) missing.push("SETU_CLIENT_ID");
-  if (!clientSecret) missing.push("SETU_CLIENT_SECRET");
-  if (!productInstanceId) missing.push("SETU_PRODUCT_INSTANCE_ID");
-  if (!ALLOWED_BASES.has(base)) missing.push("SETU_BASE_URL");
+  const requested = (process.env.AA_PROVIDER || "").trim().toLowerCase();
+  const configs = {
+    onemoney: onemoneyConfig(),
+    setu: setuConfig(),
+    finvu: finvuConfig(),
+  };
+  let chosen = requested && PROVIDERS[requested] ? requested : "";
+  if (!chosen) {
+    chosen = ["onemoney", "setu", "finvu"].find((id) => configs[id].configured) || "onemoney";
+  }
+  const active = configs[chosen];
   return {
-    configured: missing.length === 0,
-    missing,
-    clientId,
-    clientSecret,
-    productInstanceId,
-    base: ALLOWED_BASES.has(base) ? base : "",
-    authMode,
+    configured: active.configured,
+    missing: active.missing,
+    provider: active.id,
+    providerLabel: active.label,
+    sandbox: active.sandbox,
+    base: active.base || null,
+    authMode: active.authMode || null,
+    providers: Object.values(configs).map((cfg) => ({
+      id: cfg.id,
+      label: cfg.label,
+      configured: cfg.configured,
+      missing: cfg.missing,
+      sandbox: cfg.sandbox,
+    })),
   };
 }
 
-let cachedToken = null;
-let cachedUntil = 0;
-
-async function authHeaders() {
-  const cfg = aaConfig();
-  if (!cfg.configured) {
-    throw new Error(`Account Aggregator credentials are not configured. Missing: ${cfg.missing.join(", ")}.`);
-  }
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    "x-product-instance-id": cfg.productInstanceId,
-  };
-  if (cfg.authMode === "headers") {
-    headers["x-client-id"] = cfg.clientId;
-    headers["x-client-secret"] = cfg.clientSecret;
-    return headers;
-  }
-  if (cachedToken && Date.now() < cachedUntil - 60000) {
-    headers.Authorization = `Bearer ${cachedToken}`;
-    return headers;
-  }
-  const res = await fetch(AUTH_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ clientID: cfg.clientId, secret: cfg.clientSecret, grant_type: "client_credentials" }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || !json.access_token) throw new Error("Setu sign-in failed. Check SETU_CLIENT_ID and SETU_CLIENT_SECRET.");
-  cachedToken = json.access_token;
-  cachedUntil = Date.now() + (Number(json.expires_in) || 900) * 1000;
-  headers.Authorization = `Bearer ${cachedToken}`;
-  return headers;
-}
-
-function assertVua(vua) {
-  const value = String(vua || "").trim();
-  if (!/^[0-9]{10}(@[a-z0-9.-]+)?$/i.test(value)) {
-    throw new Error("Enter a 10-digit mobile number, optionally with an AA handle such as @onemoney.");
-  }
-  return value;
-}
-
-function assertConsentId(consentId) {
-  const id = String(consentId || "");
-  if (!/^[a-zA-Z0-9-]{8,80}$/.test(id)) throw new Error("Unknown consent.");
-  return id;
+function consentProvider(consentId) {
+  const row = db.prepare("SELECT provider FROM aa_consent WHERE id = ?").get(String(consentId || ""));
+  return row?.provider || aaConfig().provider;
 }
 
 export async function createConsent({ vua, redirectUrl }) {
   const cfg = aaConfig();
-  const headers = await authHeaders();
-  const to = new Date();
-  const from = new Date(to);
-  from.setUTCFullYear(from.getUTCFullYear() - 5);
-  const payload = {
-    consentDuration: { unit: "MONTH", value: "6" },
-    vua: assertVua(vua),
-    dataRange: { from: from.toISOString(), to: to.toISOString() },
-    context: [],
-    fetchType: "ONETIME",
-    purpose: {
-      code: "101",
-      refUri: "https://api.rebit.org.in/aa/purpose/101.xml",
-      text: "Wealth management service",
-      Category: { type: "Personal Finance" },
-    },
-    consentTypes: ["TRANSACTIONS", "PROFILE", "SUMMARY"],
-    fiTypes: ["DEPOSIT", "NPS", "MUTUAL_FUNDS"],
-    redirectUrl,
-  };
-  const res = await fetch(`${cfg.base}/v2/consents`, { method: "POST", headers, body: JSON.stringify(payload) });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || !json.id) {
-    throw new Error(json.errorMsg || json.message || `Could not create Account Aggregator consent (${res.status}).`);
+  if (!cfg.configured) {
+    throw new Error(`Account Aggregator credentials are not configured. Missing: ${cfg.missing.join(", ")}.`);
   }
+  let created;
+  if (cfg.provider === "onemoney") created = await createOnemoneyConsent({ vua });
+  else if (cfg.provider === "finvu") created = await createFinvuConsent({ vua });
+  else created = await createSetuConsent({ vua, redirectUrl });
+
   db.prepare(`
-    INSERT INTO aa_consent (id, vua, status, consent_url, fi_types, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(json.id, payload.vua, json.status || "PENDING", json.url || "", payload.fiTypes.join(","), new Date().toISOString());
-  return { consentId: json.id, status: json.status || "PENDING", url: json.url || "" };
+    INSERT INTO aa_consent (id, vua, status, consent_url, fi_types, created_at, provider, account_id, consent_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    created.consentId,
+    created.vua,
+    created.status,
+    created.url || "",
+    created.fiTypes,
+    new Date().toISOString(),
+    cfg.provider,
+    created.accountId || "",
+    "",
+  );
+  return { consentId: created.consentId, status: created.status, url: created.url || "", provider: cfg.provider };
 }
 
 export async function consentStatus(consentId) {
-  const cfg = aaConfig();
-  const headers = await authHeaders();
-  const id = assertConsentId(consentId);
-  const res = await fetch(`${cfg.base}/v2/consents/${encodeURIComponent(id)}`, { headers });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.errorMsg || json.message || "Could not read consent status.");
-  db.prepare("UPDATE aa_consent SET status = ? WHERE id = ?").run(json.status || "PENDING", id);
-  return { consentId: id, status: json.status || "PENDING", url: json.url || "" };
+  const provider = consentProvider(consentId);
+  if (provider === "onemoney") return onemoneyConsentStatus(consentId);
+  if (provider === "finvu") return finvuConsentStatus(consentId);
+  return setuConsentStatus(consentId);
 }
 
 export async function fetchConsentData(consentId) {
-  const cfg = aaConfig();
-  const headers = await authHeaders();
-  const status = await consentStatus(consentId);
-  const state = String(status.status).toUpperCase();
-  if (state !== "ACTIVE" && state !== "APPROVED") {
-    throw new Error(`Consent is ${status.status}. Approve it in the Account Aggregator screen first.`);
-  }
-  const to = new Date();
-  const from = new Date(to);
-  from.setUTCFullYear(from.getUTCFullYear() - 5);
-  const created = await fetch(`${cfg.base}/v2/sessions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      consentId: status.consentId,
-      dataRange: { from: from.toISOString(), to: to.toISOString() },
-      format: "json",
-    }),
-  });
-  const session = await created.json().catch(() => ({}));
-  if (!created.ok || !session.id) {
-    throw new Error(session.errorMsg || "Could not start the Account Aggregator data session.");
-  }
-
-  let payload = session;
-  for (let i = 0; i < 12; i += 1) {
-    const res = await fetch(`${cfg.base}/v2/sessions/${encodeURIComponent(session.id)}`, { headers });
-    payload = await res.json().catch(() => ({}));
-    const combined = String(payload.status || "").toUpperCase();
-    if (combined === "COMPLETED" || combined === "PARTIAL" || combined === "FAILED" || combined === "EXPIRED") break;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-  }
-  const combined = String(payload.status || "").toUpperCase();
-  if (combined !== "COMPLETED" && combined !== "PARTIAL") {
-    throw new Error("Account Aggregator data is not ready yet. Wait a moment and fetch again.");
-  }
-  return applyFiPayload(payload);
+  const provider = consentProvider(consentId);
+  let payload;
+  if (provider === "onemoney") payload = await fetchOnemoneyPayload(consentId);
+  else if (provider === "finvu") payload = await fetchFinvuPayload(consentId);
+  else payload = await fetchSetuPayload(consentId);
+  const label = provider === "onemoney" ? "OneMoney sandbox" : provider === "finvu" ? "Finvu sandbox" : "Setu";
+  return applyFiPayload(payload, label);
 }
 
 function exitLoadDays(schemeType) {
@@ -175,7 +104,7 @@ function rememberHolder(name) {
   }
 }
 
-export function applyFiPayload(payload) {
+export function applyFiPayload(payload, providerLabel = "Account Aggregator") {
   const parsed = parseFiPayload(payload);
   const today = new Date().toISOString().slice(0, 10);
   const kiteHoldings = db.prepare("SELECT COUNT(*) AS n FROM mf_broker_holdings WHERE source = 'kite'").get().n;
@@ -251,13 +180,13 @@ export function applyFiPayload(payload) {
     throw err;
   }
 
-  if (parsed.deposits.length) setSource("banks", "live", "Account Aggregator deposit consent via Setu");
-  if (parsed.nps.length) setSource("nps", "live", "Account Aggregator NPS consent via Setu");
+  if (parsed.deposits.length) setSource("banks", "live", `Account Aggregator deposit consent via ${providerLabel}`);
+  if (parsed.nps.length) setSource("nps", "live", `Account Aggregator NPS consent via ${providerLabel}`);
   if (parsed.mutualFunds.some((block) => block.transactions.length)) {
-    setSource("mf-transactions", "live", "Account Aggregator mutual-fund transactions via Setu");
+    setSource("mf-transactions", "live", `Account Aggregator mutual-fund transactions via ${providerLabel}`);
   }
   if (!kiteHoldings && parsed.mutualFunds.some((block) => block.holdings.length)) {
-    setSource("mutual-funds", "live", "Account Aggregator mutual-fund holdings via Setu");
+    setSource("mutual-funds", "live", `Account Aggregator mutual-fund holdings via ${providerLabel}`);
   }
 
   return {
@@ -271,5 +200,8 @@ export function applyFiPayload(payload) {
 }
 
 export function latestConsent() {
-  return db.prepare("SELECT id, vua, status, consent_url, fi_types, created_at FROM aa_consent ORDER BY created_at DESC LIMIT 1").get() || null;
+  return db.prepare(`
+    SELECT id, vua, status, consent_url, fi_types, created_at, provider, consent_id
+    FROM aa_consent ORDER BY created_at DESC LIMIT 1
+  `).get() || null;
 }
