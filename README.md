@@ -2,7 +2,7 @@
 
 India wealth tracker for one signed-in person. It totals bank balances, provident fund, NPS, mutual funds, and stocks, and it answers a mutual-fund question: given a date range, which lots can be sold in that range.
 
-Without provider credentials the app runs in **demo mode** with sample data for Meera Iyer in Bengaluru. Demo figures are labeled in the app. They are not live balances.
+Without provider credentials the app runs in **demo mode** with sample data for Meera Iyer in Bengaluru. Demo figures are labeled in the app. They are not live balances. On Overview, a source that is still demo is shown as 0 and is left out of total wealth. Banks, PF, NPS, mutual funds, stocks, and the sell window still show the labeled sample detail.
 
 ## Run
 
