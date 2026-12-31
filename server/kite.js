@@ -8,12 +8,25 @@ export function kiteConfig() {
   const apiKey = (process.env.KITE_API_KEY || "").trim();
   const apiSecret = (process.env.KITE_API_SECRET || "").trim();
   const envToken = (process.env.KITE_ACCESS_TOKEN || "").trim();
+  const missing = [];
+  if (!apiKey) missing.push("KITE_API_KEY");
+  if (!apiSecret) missing.push("KITE_API_SECRET");
   return {
     configured: Boolean(apiKey && apiSecret),
+    canCall: Boolean(apiKey && (envToken || storedSessionSafe())),
+    missing,
     apiKey,
     apiSecret,
     envToken,
   };
+}
+
+function storedSessionSafe() {
+  try {
+    return storedSession()?.access_token || "";
+  } catch {
+    return "";
+  }
 }
 
 export function storedSession() {
@@ -71,6 +84,9 @@ export async function exchangeRequestToken(requestToken) {
       user_name = excluded.user_name,
       login_time = excluded.login_time
   `).run(json.data.access_token, json.data.user_id || "", json.data.user_name || "", json.data.login_time || "");
+  if (json.data.user_name) {
+    db.prepare("UPDATE profile SET name = ?, city = ? WHERE id = 1").run(String(json.data.user_name).slice(0, 80), "India");
+  }
   return { userId: json.data.user_id, userName: json.data.user_name };
 }
 
@@ -134,8 +150,9 @@ export async function syncKitePortfolio() {
       );
     }
 
-    // Holdings from Kite replace demo mutual-fund marks. Transaction history is
-    // kept, and completed orders from the last 7 days are appended.
+    // Live holdings replace demo marks. Sample transaction lots are removed so
+    // the sell window does not mix demo history with a real portfolio.
+    db.prepare("DELETE FROM mf_transactions WHERE source = 'demo'").run();
     db.prepare("DELETE FROM schemes").run();
     db.prepare("DELETE FROM mf_broker_holdings").run();
     const schemeStmt = db.prepare(`
@@ -193,10 +210,14 @@ export async function syncKitePortfolio() {
 
   setSource("stocks", "live", "Zerodha Kite Connect /portfolio/holdings");
   setSource("mutual-funds", "live", "Zerodha Kite Connect /mf/holdings");
+  const history = db.prepare("SELECT source, COUNT(*) AS n FROM mf_transactions GROUP BY source").all();
+  const older = history.filter((row) => row.source === "aa" || row.source === "import").reduce((sum, row) => sum + row.n, 0);
   setSource(
     "mf-transactions",
-    importedHint(),
-    "Kite returns mutual-fund orders for the last 7 days only. Older lots stay from demo data, an uploaded statement, or Account Aggregator.",
+    older > 0 ? "live" : "partial",
+    older > 0
+      ? "Mutual-fund lots come from Account Aggregator or an uploaded statement, plus Kite orders from the last 7 days."
+      : "Kite returned holdings and only the last 7 days of mutual-fund orders. Upload a statement or approve Account Aggregator consent for older lots.",
   );
 
   return {
@@ -204,11 +225,6 @@ export async function syncKitePortfolio() {
     mutualFunds: (mfHoldings || []).length,
     recentOrders: (mfOrders || []).length,
   };
-}
-
-function importedHint() {
-  const live = db.prepare("SELECT COUNT(*) AS n FROM mf_transactions WHERE source = 'kite'").get().n;
-  return live > 0 ? "partial" : "demo";
 }
 
 export function clearKiteSession() {

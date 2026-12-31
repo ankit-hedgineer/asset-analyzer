@@ -1,5 +1,8 @@
 import { db } from "./db.js";
 import { mfHoldingsFromLots, openLots } from "./seed.js";
+import { roundMoney, tenureInRange } from "./tenure.js";
+import { aaConfig, latestConsent } from "./aa.js";
+import { activeAccessToken, kiteConfig, storedSession } from "./kite.js";
 
 function currentFundHoldings() {
   const broker = db.prepare("SELECT * FROM mf_broker_holdings ORDER BY scheme").all();
@@ -22,9 +25,6 @@ function currentFundHoldings() {
     };
   }).sort((a, b) => b.value - a.value);
 }
-import { roundMoney, tenureInRange } from "./tenure.js";
-import { aaConfig, latestConsent } from "./aa.js";
-import { activeAccessToken, kiteConfig, storedSession } from "./kite.js";
 
 export function sources() {
   return db.prepare("SELECT source, mode, detail, updated_at FROM source_status ORDER BY source").all();
@@ -37,17 +37,22 @@ export function connections() {
   return {
     kite: {
       credentialsConfigured: kite.configured,
-      connected: Boolean(kite.configured && activeAccessToken()),
+      connected: Boolean(kite.apiKey && activeAccessToken()),
+      missing: kite.missing,
       userName: session?.user_name || null,
       userId: session?.user_id || null,
+      redirectPath: "/api/kite/callback",
     },
     accountAggregator: {
       credentialsConfigured: aa.configured,
+      missing: aa.missing,
       provider: "Setu",
-      baseUrl: aa.baseAllowed ? aa.base : null,
+      baseUrl: aa.base || null,
+      authMode: aa.authMode,
       latestConsent: latestConsent(),
       fiTypes: ["DEPOSIT", "NPS", "MUTUAL_FUNDS"],
       epfLive: false,
+      redirectPath: "/connections?aa=return",
     },
     sources: sources(),
   };
@@ -77,12 +82,14 @@ export function overview() {
   ].map((row) => ({ ...row, pct: total ? Math.round((row.value / total) * 1000) / 10 : 0 }));
 
   const modes = sources();
-  const liveCount = modes.filter((s) => s.mode === "live" || s.mode === "import").length;
+  const liveCount = modes.filter((s) => s.mode === "live" || s.mode === "import" || s.mode === "partial").length;
+  const demoCount = modes.filter((s) => s.mode === "demo").length;
 
   return {
     profile,
     asOf: new Date().toISOString(),
     demo: liveCount === 0,
+    mixed: liveCount > 0 && demoCount > 0,
     total,
     totals: { banks: bankTotal, pf: pfTotal, nps: npsTotal, mutualFunds: mfTotal, stocks: stockTotal },
     allocation,

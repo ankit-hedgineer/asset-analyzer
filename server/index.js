@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import express from "express";
+import { loadEnvFile } from "./env.js";
 import { seedIfEmpty } from "./seed.js";
 import { bankRows, connections, mutualFundView, npsView, overview, pfView, stockRows, tenureView } from "./wealth.js";
 import { clearKiteSession, exchangeRequestToken, kiteConfig, kiteLoginUrl, syncKitePortfolio } from "./kite.js";
@@ -8,6 +9,7 @@ import { aaConfig, consentStatus, createConsent, fetchConsentData } from "./aa.j
 import { importMfCsv, importPfCsv } from "./imports.js";
 import { parseISODate } from "./tenure.js";
 
+loadEnvFile();
 seedIfEmpty();
 
 const app = express();
@@ -75,6 +77,9 @@ app.get("/api/kite/login", (_req, res) => {
 
 app.get("/api/kite/callback", async (req, res) => {
   try {
+    if (String(req.query.status || "").toLowerCase() === "error" || !req.query.request_token) {
+      throw new Error("Zerodha login did not return a request token.");
+    }
     const token = String(req.query.request_token || "");
     await exchangeRequestToken(token);
     await syncKitePortfolio();
@@ -87,8 +92,9 @@ app.get("/api/kite/callback", async (req, res) => {
 
 app.post("/api/kite/sync", async (_req, res) => {
   try {
-    if (!kiteConfig().configured) {
-      res.status(409).json({ error: "Kite credentials are not configured." });
+    const kite = kiteConfig();
+    if (!kite.apiKey) {
+      res.status(409).json({ error: "KITE_API_KEY is not set." });
       return;
     }
     const result = await syncKitePortfolio();

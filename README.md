@@ -42,14 +42,12 @@ The app does not scrape bank sites, the EPFO website, or NPS portals. It does no
 
 1. Create a Kite Connect app at https://developers.kite.trade/.
 2. Set the redirect URL to `http://127.0.0.1:8787/api/kite/callback` (or your deployed origin plus `/api/kite/callback`).
-3. Put the values in the environment. Do not commit them.
+3. Set these environment variables on the machine that runs the server. The process reads them at startup, including from a local `.env` file, which is gitignored. Do not commit them.
 
-```bash
-export KITE_API_KEY=your_api_key
-export KITE_API_SECRET=your_api_secret
-# optional, expires at 6:00 AM IST the next day:
-# export KITE_ACCESS_TOKEN=...
-```
+- `KITE_API_KEY`
+- `KITE_API_SECRET`
+- `KITE_ACCESS_TOKEN` (optional; expires at 6:00 AM IST the next day)
+- `APP_BASE_URL` (optional; defaults to `http://127.0.0.1:8787`. The Kite redirect URL must be this origin plus `/api/kite/callback`.)
 
 4. Restart the server, open Connections, and choose Connect Zerodha. The secret stays on the server. The browser only receives the public login URL.
 
@@ -60,20 +58,18 @@ Kite login flow: the browser opens `https://kite.zerodha.com/connect/login`, Zer
 Bank balances and NPS need an FIU account. This app talks to Setu’s Account Aggregator APIs.
 
 1. Register on Setu Bridge and create an Account Aggregator Data product.
-2. Copy `x-client-id`, `x-client-secret`, and `x-product-instance-id`.
-3. Set:
+2. Copy the client id, client secret, and product instance id.
+3. Set these environment variables. The server reads them directly. Do not commit them.
 
-```bash
-export SETU_CLIENT_ID=...
-export SETU_CLIENT_SECRET=...
-export SETU_PRODUCT_INSTANCE_ID=...
-export SETU_BASE_URL=https://fiu-sandbox.setu.co
-export SETU_AUTH_MODE=headers
-```
+- `SETU_CLIENT_ID`
+- `SETU_CLIENT_SECRET`
+- `SETU_PRODUCT_INSTANCE_ID`
+- `SETU_BASE_URL` (optional; `https://fiu-sandbox.setu.co` or `https://fiu.setu.co`)
+- `SETU_AUTH_MODE` (optional; `headers` or `oauth`)
 
-Production uses `https://fiu.setu.co` and usually `SETU_AUTH_MODE=oauth`. Production access also needs FIU onboarding through Sahamati. Sandbox can be tested with Setu’s mock FIP.
+Production uses `https://fiu.setu.co` and usually `SETU_AUTH_MODE=oauth`. Production access also needs FIU onboarding through Sahamati. Sandbox can be tested with Setu’s mock FIP. Register the return URL as this app’s origin plus `/connections?aa=return`.
 
-4. On Connections, enter the member’s mobile number or AA handle and request consent for deposits, NPS, and mutual funds. The member approves on the Account Aggregator screen. The server then opens a data session and stores the returned balances.
+4. On Connections, enter the member’s mobile number or AA handle and request consent for deposits, NPS, and mutual funds. The member approves on the Account Aggregator screen and returns to this app. The server then opens a data session and stores the returned balances and mutual-fund transactions. If the return does not finish the fetch, use Fetch consented data.
 
 ## Sell window
 

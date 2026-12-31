@@ -77,6 +77,11 @@ export default function App() {
             Demo mode. Figures are sample data for Meera Iyer in Bengaluru. Connect Zerodha or an Account Aggregator provider to replace them. Nothing here is fetched from a bank, EPFO, or NPS until you do.
           </div>
         )}
+        {overview.data?.mixed && (
+          <div className="banner" role="status">
+            Some sources are live and some are still sample data. Check Connections for which figures came from Zerodha, Account Aggregator, or an uploaded statement.
+          </div>
+        )}
         <Routes>
           <Route path="/" element={<OverviewPage state={overview} />} />
           <Route path="/banks" element={<BanksPage />} />
@@ -460,11 +465,36 @@ function ConnectionsPage({ onChanged }) {
   const [message, setMessage] = useState(params.get("kite") === "connected" ? "Zerodha connected and holdings refreshed." : params.get("reason") || "");
   const data = state.data;
 
+  useEffect(() => {
+    if (params.get("aa") !== "return" || !data?.accountAggregator.latestConsent?.id) return;
+    const consentId = data.accountAggregator.latestConsent.id;
+    api(`/api/aa/consent/${encodeURIComponent(consentId)}`)
+      .then((status) => {
+        if (String(status.status).toUpperCase() !== "ACTIVE" && String(status.status).toUpperCase() !== "APPROVED") {
+          setMessage(`Account Aggregator consent is ${status.status}. Approve it, then fetch again.`);
+          return null;
+        }
+        return api("/api/aa/fetch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ consentId }),
+        });
+      })
+      .then((result) => {
+        if (!result) return;
+        setMessage(`Fetched ${result.banks} bank account(s), ${result.nps} NPS account(s), and ${result.mutualFundTransactions} mutual-fund transaction(s).`);
+        state.reload();
+        onChanged();
+      })
+      .catch((err) => setMessage(err.message));
+  }, [params, data?.accountAggregator.latestConsent?.id]);
+
   const kiteNote = useMemo(() => {
     if (!data) return "";
     if (data.kite.connected) return `Connected${data.kite.userName ? ` as ${data.kite.userName}` : ""}.`;
     if (data.kite.credentialsConfigured) return "API key and secret are set. Log in to Zerodha to fetch holdings.";
-    return "Demo holdings. Add KITE_API_KEY and KITE_API_SECRET on the server to enable Kite Connect.";
+    const missing = data.kite.missing?.length ? data.kite.missing.join(", ") : "KITE_API_KEY, KITE_API_SECRET";
+    return `Demo holdings. The server reads ${missing} from the environment.`;
   }, [data]);
 
   async function startKite() {
@@ -524,7 +554,8 @@ function ConnectionsPage({ onChanged }) {
             <p className="quiet">Create an app at developers.kite.trade. Set the redirect URL to this app’s <span className="mono">/api/kite/callback</span>. Kite returns mutual-fund orders for the last 7 days; older lots need a statement or Account Aggregator.</p>
             <div className="actions">
               <button type="button" onClick={startKite} disabled={!data.kite.credentialsConfigured}>Connect Zerodha</button>
-              <button type="button" className="ghost" disabled={!data.kite.connected} onClick={() => api("/api/kite/sync", { method: "POST" }).then(() => { setMessage("Holdings refreshed."); onChanged(); }).catch((err) => setMessage(err.message))}>Refresh holdings</button>
+              <button type="button" className="ghost" disabled={!data.kite.connected} onClick={() => api("/api/kite/sync", { method: "POST" }).then(() => { setMessage("Holdings refreshed."); state.reload(); onChanged(); }).catch((err) => setMessage(err.message))}>Refresh holdings</button>
+              <button type="button" className="ghost" disabled={!data.kite.connected} onClick={() => api("/api/kite/disconnect", { method: "POST" }).then(() => { setMessage("Zerodha session cleared on this server."); state.reload(); }).catch((err) => setMessage(err.message))}>Disconnect</button>
             </div>
           </section>
           <section className="panel">
@@ -532,13 +563,41 @@ function ConnectionsPage({ onChanged }) {
             <p>
               {data.accountAggregator.credentialsConfigured
                 ? "Setu credentials are configured. Start consent for deposits, NPS, and mutual-fund transactions."
-                : "Demo balances for banks and NPS. Live fetch needs a Setu FIU account: SETU_CLIENT_ID, SETU_CLIENT_SECRET, and SETU_PRODUCT_INSTANCE_ID."}
+                : `Demo balances for banks and NPS. The server reads ${(data.accountAggregator.missing || ["SETU_CLIENT_ID", "SETU_CLIENT_SECRET", "SETU_PRODUCT_INSTANCE_ID"]).join(", ")} from the environment.`}
             </p>
             <p className="quiet">EPF is still proposed on the Account Aggregator network, not live. This app will not collect a UAN password or call the EPFO website.</p>
             <form className="range" onSubmit={startAa}>
               <label>Mobile or AA handle<input value={vua} onChange={(e) => setVua(e.target.value)} /></label>
               <button type="submit" disabled={!data.accountAggregator.credentialsConfigured}>Request consent</button>
             </form>
+            {data.accountAggregator.latestConsent && (
+              <p className="quiet">
+                Latest consent {data.accountAggregator.latestConsent.id}: {data.accountAggregator.latestConsent.status}.
+              </p>
+            )}
+            <div className="actions">
+              <button
+                type="button"
+                className="ghost"
+                disabled={!data.accountAggregator.credentialsConfigured || !data.accountAggregator.latestConsent}
+                onClick={() => {
+                  const consentId = data.accountAggregator.latestConsent.id;
+                  api("/api/aa/fetch", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ consentId }),
+                  })
+                    .then((result) => {
+                      setMessage(`Fetched ${result.banks} bank account(s), ${result.nps} NPS account(s), and ${result.mutualFundTransactions} mutual-fund transaction(s).`);
+                      state.reload();
+                      onChanged();
+                    })
+                    .catch((err) => setMessage(err.message));
+                }}
+              >
+                Fetch consented data
+              </button>
+            </div>
           </section>
           <section className="panel">
             <h2>Statements you download yourself</h2>
